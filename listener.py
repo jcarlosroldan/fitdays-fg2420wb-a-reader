@@ -1,10 +1,13 @@
+import sys
 from datetime import datetime, timezone
 from json import dumps, loads
+from logging import ERROR, Handler, getLogger
 from math import inf, sqrt
 from os import chdir
 from os.path import abspath, dirname, exists
 from time import time
-from dbus import Array, Interface, SystemBus
+from traceback import print_exception
+from dbus import Interface, SystemBus
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository.GLib import MainLoop
 from setproctitle import setproctitle
@@ -18,15 +21,24 @@ MANAGER = 'org.freedesktop.DBus.ObjectManager'
 
 DBusGMainLoop(set_as_default=True)
 bus = SystemBus()
+loop = MainLoop()
 session = {}
 
 def main():
 	chdir(dirname(abspath(__file__)))
 	setproctitle('bt_scale_listen')
+	sys.excepthook = lambda *error: (print_exception(*error), loop.quit())
+	getLogger('dbus').addHandler(QuitOnError(ERROR))
 	bus.add_signal_receiver(lambda path, interfaces: DEVICE in interfaces and connect_if_scale(path), dbus_interface=MANAGER, signal_name='InterfacesAdded')
 	bus.add_signal_receiver(dispatch_change, dbus_interface=PROPERTIES, signal_name='PropertiesChanged', path_keyword='path')
 	scan()
-	MainLoop().run()
+	loop.run()
+	print(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'stopped after an error, cron starts it again', flush=True)
+	sys.exit(1)
+
+class QuitOnError(Handler):
+	def emit(self, record):
+		loop.quit()
 
 def connect_if_scale(path):
 	if not session and bluez(path, PROPERTIES).GetAll(DEVICE).get('Name') == 'MY_SCALE':
@@ -47,7 +59,7 @@ def dispatch_change(name, values, invalidated, path):
 
 def scan():
 	adapter = bluez('/org/bluez/hci0', ADAPTER)
-	adapter.SetDiscoveryFilter({'Transport': 'le', 'DuplicateData': True, 'UUIDs': [UUID % 0]})
+	adapter.SetDiscoveryFilter({'Transport': 'le', 'DuplicateData': True, 'UUIDs': [UUID % 0]}, signature='a{sv}')
 	adapter.StartDiscovery()
 
 def subscribe():
@@ -95,7 +107,7 @@ def send(payload):
 		write_next()
 
 def write_next():
-	characteristic(1).WriteValue(Array(session['outbox'][0], signature='y'), {'type': 'request'}, reply_handler=write_after_reply, error_handler=disconnect)
+	characteristic(1).WriteValue(session['outbox'][0], {'type': 'request'}, signature='aya{sv}', reply_handler=write_after_reply, error_handler=disconnect)
 
 def write_after_reply():
 	session['outbox'].pop(0)
@@ -118,7 +130,7 @@ def deviation(previous, reading):
 	return max(abs(reading['weight'] - previous['weight']) / (2.5 + 1.2 * drift), sum(abs(now - before) / before for now, before in zip(reading['impedances'], previous['impedances'])) / len(reading['impedances']) / (0.12 + 0.03 * drift))
 
 def bluez(path, name):
-	return Interface(bus.get_object('org.bluez', path), name)
+	return Interface(bus.get_object('org.bluez', path, introspect=False), name)
 
 def characteristic(number):
 	return bluez(session['characteristics'][UUID % number], CHARACTERISTIC)

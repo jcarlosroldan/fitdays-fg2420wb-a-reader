@@ -120,6 +120,7 @@ def write_after_reply():
 
 def store_weighing(measured, weight, impedances):
 	if not all(impedances):
+		print(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'weighing of', weight, 'kg dropped, impedances zero', flush=True)
 		return
 	reading = {'time': datetime.fromtimestamp(measured, timezone.utc).isoformat(), 'weight': weight, 'impedances': impedances}
 	latest = {previous['person']['name']: previous for previous in map(loads, open('readings.jsonl'))} if exists('readings.jsonl') else {}

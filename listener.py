@@ -29,11 +29,12 @@ def main():
 	setproctitle('bt_scale_listen')
 	sys.excepthook = lambda *error: (print_exception(*error), loop.quit())
 	getLogger('dbus').addHandler(QuitOnError(ERROR))
+	bus.add_signal_receiver(lambda *owners: (print(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'bluez restarted', flush=True), loop.quit()), dbus_interface='org.freedesktop.DBus', signal_name='NameOwnerChanged', arg0='org.bluez')
 	bus.add_signal_receiver(lambda path, interfaces: DEVICE in interfaces and connect_if_scale(path), dbus_interface=MANAGER, signal_name='InterfacesAdded')
 	bus.add_signal_receiver(dispatch_change, dbus_interface=PROPERTIES, signal_name='PropertiesChanged', path_keyword='path')
 	scan()
 	loop.run()
-	print(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'stopped after an error, cron starts it again', flush=True)
+	print(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'stopped, cron starts it again', flush=True)
 	sys.exit(1)
 
 class QuitOnError(Handler):
@@ -54,6 +55,9 @@ def dispatch_change(name, values, invalidated, path):
 			end_session()
 	elif name == DEVICE and ('RSSI' in values or 'ManufacturerData' in values):
 		connect_if_scale(path)
+	elif name == ADAPTER and values.get('Powered') == False:
+		print(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'adapter powered off', flush=True)
+		loop.quit()
 	elif name == CHARACTERISTIC and 'Value' in values and session.get('characteristics'):
 		read_frame(path, bytes(values['Value']))
 
